@@ -9,7 +9,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { atomicJson, readJson, withStateLock, retryFile, createDesktop } from './coordination.js';
 import { deployDirectory } from './deploy.js';
-import { PROTOCOL_VERSION, STALE_BOOT, agentHash, createFramer } from './protocol.js';
+import { PROTOCOL_VERSION, STALE_BOOT, MAX_FRAME_BYTES, agentHash, createFramer } from './protocol.js';
+import { canonicalCode } from './errors.js';
 import { mapCapturePoint, captureFile } from './capture.js';
 import { recordingOptions, publishRecording, reserveRecording, clearRecording, releaseEmptyRecording } from './recording.js';
 
@@ -313,9 +314,16 @@ function agentCall(target, op, params = {}, timeoutMs = 60_000) {
     const sock = net.createConnection({ host: target.ip, port: target.port });
     let buf = '';
     sock.setEncoding('utf8');
-    sock.setTimeout(timeoutMs, () => sock.destroy(Object.assign(new Error(`agent '${op}' timed out after ${timeoutMs}ms`), { code: 'ETIMEDOUT' })));
+    sock.setTimeout(timeoutMs, () => sock.destroy(Object.assign(
+      new Error(`agent '${op}' timed out after ${timeoutMs}ms; the agent's last events: ${path.join(target.runDir, 'out', 'agent-log.jsonl')}`),
+      { code: 'ETIMEDOUT' })));
     sock.on('connect', () => sock.write(JSON.stringify(request) + '\n'));
-    sock.on('data', (d) => (buf += d));
+    sock.on('data', (d) => {
+      buf += d;
+      // Untrusted-guest cap: a response stream with no end in sight never allocates past the frame budget.
+      if (buf.length > MAX_FRAME_BYTES) sock.destroy(Object.assign(
+        new Error(`guest response exceeds the ${MAX_FRAME_BYTES}-byte cap — connection dropped`), { code: 'SBX_FRAME_TOO_LARGE' }));
+    });
     sock.on('error', reject);
     sock.on('end', () => {
       let r;
@@ -344,6 +352,11 @@ async function fileCall(target, op, params, timeoutMs, framer) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (fs.existsSync(respFile)) {
+      // Untrusted-guest cap (litebox): check the file size before reading it, never allocate from it blind.
+      const size = fs.statSync(respFile).size;
+      if (size > MAX_FRAME_BYTES) throw Object.assign(
+        new Error(`guest response exceeds the ${MAX_FRAME_BYTES}-byte cap (${size}B) — kept for inspection at ${respFile}`),
+        { code: 'SBX_FRAME_TOO_LARGE', fatal: true });
       let r;
       try { r = JSON.parse(retryFile(() => fs.readFileSync(respFile, 'utf8')).replace(/^\uFEFF/, '')); } catch (e) { e.fatal = true; throw e; }
       try { r = framer.open(r, 'response', counter); } catch (e) { e.fatal = true; throw e; }
@@ -352,7 +365,8 @@ async function fileCall(target, op, params, timeoutMs, framer) {
     }
     await sleep(50);
   }
-  throw Object.assign(new Error(`agent '${op}' timed out after ${timeoutMs}ms`), { code: 'ETIMEDOUT' });
+  throw Object.assign(new Error(`agent '${op}' timed out after ${timeoutMs}ms; the agent's last events: ${path.join(target.runDir, 'out', 'agent-log.jsonl')}`),
+    { code: 'ETIMEDOUT' });
 }
 
 async function call(op, params = {}, timeoutMs = 60_000, target) {
@@ -367,7 +381,7 @@ async function call(op, params = {}, timeoutMs = 60_000, target) {
     audit(s, { op, params: brief(params), ms: Date.now() - t, ok: true });
     return r;
   } catch (e) {
-    audit(s, { op, params: brief(params), ms: Date.now() - t, ok: false, error: e.message });
+    audit(s, { op, params: brief(params), ms: Date.now() - t, ok: false, error: e.message, code: canonicalCode(e) });
     if (e.code && !(await listSandboxes()).includes(s.id)) {
       clearState(s); verifiedId = null;
       throw new Error('The sandbox is no longer running (closed, crashed, or stopped by its idle timeout). Start a new one.');

@@ -5,6 +5,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import * as sbx from './core.js';
+import { canonicalCode } from './errors.js';
 import { runApp } from './run.js';
 import { installTest, installSummary } from './install.js';
 import { detonate, detonateSummary } from './detonate.js';
@@ -14,7 +15,7 @@ import { provisionSandbox } from './provision.js';
 const text = (v) => ({ content: [{ type: 'text', text: typeof v === 'string' ? v : JSON.stringify(v, null, 2) }] });
 const image = (base64, caption) => ({ content: [{ type: 'image', data: base64, mimeType: 'image/png' }, { type: 'text', text: caption }] });
 const tool = (fn) => async (args) => {
-  try { return await fn(args); } catch (e) { return { ...text(`Error: ${e.message}`), isError: true }; }
+  try { return await fn(args); } catch (e) { return { ...text(`Error [${canonicalCode(e)}]: ${e.message}`), isError: true }; }
 };
 const cap = (s, n = 60_000) => (s && s.length > n ? `…[truncated ${s.length - n} chars]…\n${s.slice(-n)}` : s || '');
 const network = z.enum(['on', 'firewall', 'off']).optional().describe(

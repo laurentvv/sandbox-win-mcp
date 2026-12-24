@@ -70,3 +70,35 @@ test('capture guard rejects a desktop transition or changed display bounds', () 
   `);
   assert.equal(out.trim().split(/\r?\n/).filter((line) => line.includes('display bounds changed')).length, 2, out);
 });
+
+test('agent crash log appends JSONL to the survivor share and stays bounded', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sbx-agentlog-'));
+  const log = path.join(dir, 'agent-log.jsonl');
+  const q = (s) => `'${s.replace(/'/g, "''")}'`;
+  try {
+    const out = ps(`
+      $ast = [Management.Automation.Language.Parser]::ParseFile('${agent('agent.ps1')}', [ref]$null, [ref]$null);
+      $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-AgentLog' }, $true);
+      . ([ScriptBlock]::Create($fn.Extent.Text));
+      foreach ($i in 1..4) { Write-AgentLog -Event 'op-error' -Op "op$i" -Detail 'boom' -Path ${q(log)} -Keep 3 }
+      foreach ($i in 1..3) { Write-AgentLog -Event 'conn-error' -Path ${q(log)} -Keep 3 }
+      [IO.File]::ReadAllLines(${q(log)}) -join [char]10
+    `);
+    const lines = out.trim().split(/\r?\n/);
+    assert.equal(lines.length, 3, 'log must be capped at Keep lines');
+    for (const line of lines) {
+      const e = JSON.parse(line); // throws if the agent wrote anything that is not one-line JSON
+      assert.ok(/^\d{4}-\d{2}-\d{2}T/.test(e.time) && e.event, JSON.stringify(e));
+    }
+    assert.ok(lines.every((l) => JSON.parse(l).event === 'conn-error'), 'newest events win: oldest dropped first');
+    assert.doesNotMatch(out, /op-error/, 'the four earlier op-error events were dropped by the cap');
+    // Best-effort by design: an unwritable path must never throw.
+    const silent = ps(`
+      $ast = [Management.Automation.Language.Parser]::ParseFile('${agent('agent.ps1')}', [ref]$null, [ref]$null);
+      $fn = $ast.Find({ param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Write-AgentLog' }, $true);
+      . ([ScriptBlock]::Create($fn.Extent.Text));
+      Write-AgentLog -Event 'x' -Path 'Q:\\no-such-drive\\a.jsonl'; 'survived'
+    `);
+    assert.equal(silent.trim(), 'survived');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

@@ -45,6 +45,23 @@ Conflict errors carry `code` `SBX_CONFLICT` / `SBX_ORPHAN` and embed host proces
 | `sandbox_app_errors` | Application event log since a timestamp | install-test |
 | `sandbox_snapshot` / `sandbox_diff` | Files/registry/services/autoruns/programs diff | install-test-leaky.json (task+startup+registry caught) |
 
+## Hardening & observability plumbing
+
+- **Untrusted-frame caps** (litebox untrusted-peer lesson): guest responses are size-capped BEFORE
+  any allocation — file mailbox responses checked by size first (6 MiB), TCP response streams drop
+  the connection past the frame budget, and the framer rejects oversized ciphertext/iv/mac fields
+  pre-decode. Violations throw code `SBX_FRAME_TOO_LARGE` and the offending mailbox file is kept
+  for inspection.
+- **Canonical error codes**: every failure surfaced to audit.jsonl (`code` field) and MCP tool
+  errors (`Error [CODE]: …`) goes through `src/errors.js` — one table mapping rich internal errors
+  to a stable set (`E*` system codes, `SBX_*` app codes, `SBX_GUEST_REJECTED`, `EPROTO`, `EUNKNOWN`).
+- **Agent crash log** (litebox survivor-share lesson): the guest agent appends bounded one-line
+  JSON events (start, op-error, mailbox-error, conn-error, idle-shutdown) to the HOST-OWNED
+  `out/agent-log.jsonl`, so the agent's last words survive teardown even when the guest dies.
+  Agent timeouts in error messages now point at that file.
+- Verified by: `test/unit/protocol.test.js` (caps, code map), `test/unit/agent.test.js`
+  (JSONL format, Keep-line cap, never-throw), `test/unit/ratchet.test.js` + `test/unit/cli-help.test.js`.
+
 ## One-shot flows
 
 | Tool | What it does | Verified by |

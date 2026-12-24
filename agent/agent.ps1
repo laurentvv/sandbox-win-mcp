@@ -49,6 +49,21 @@ Add-Type -Path (Join-Path $PSScriptRoot 'protocol.cs') -ReferencedAssemblies Sys
 $protocol = New-Object SbxProtocol $token, ([string]$identity.epoch)
 $shotDir = Join-Path $OutDir 'screenshots'
 New-Item -ItemType Directory -Force $shotDir | Out-Null
+
+# Crash log (litebox lesson): the agent's last words must survive the guest. Events are appended as
+# one-line JSON to the HOST-OWNED out share, bounded to the newest $Keep lines so a long session
+# cannot grow it unbounded. Best-effort by design: a logging failure must never break an op.
+$script:agentLogFile = Join-Path $OutDir 'agent-log.jsonl'
+function Write-AgentLog {
+    param([string]$Event, [string]$Op = '', [string]$Detail = '', [string]$Path = $script:agentLogFile, [int]$Keep = 256)
+    try {
+        $entry = @{ time = (Get-Date).ToUniversalTime().ToString('o'); event = $Event; op = $Op; detail = $Detail } | ConvertTo-Json -Compress
+        [IO.File]::AppendAllText($Path, "$entry`r`n")
+        $lines = [IO.File]::ReadAllLines($Path)
+        if ($lines.Count -gt $Keep) { [IO.File]::WriteAllLines($Path, $lines[($lines.Count - $Keep)..($lines.Count - 1)]) }
+    } catch { }
+}
+Write-AgentLog -Event 'start' -Detail "port=$Port mailbox=$Mailbox idleMinutes=$IdleMinutes"
 $script:shotCount = 0
 
 # Solid desktop instead of the photo wallpaper: full-screen PNGs drop from ~16 MB to a few hundred KB and read better.
@@ -392,6 +407,7 @@ function Invoke-Request([string]$line) {
     } catch {
         $ex = $_.Exception
         if ($ex -is [System.Management.Automation.MethodInvocationException] -and $ex.InnerException) { $ex = $ex.InnerException }
+        Write-AgentLog -Event 'op-error' -Op "$(if ($req) { $req.op } else { '?' })" -Detail "$($ex.Message)"
         @{ ok = $false; error = "$($ex.Message)" }
     }
     $protocol.Seal(($resp | ConvertTo-Json -Compress -Depth 8), 'response', $counter)
@@ -401,6 +417,7 @@ function Invoke-Request([string]$line) {
 $script:lastActivity = Get-Date
 function Test-Idle {
     if ($IdleMinutes -gt 0 -and ((Get-Date) - $script:lastActivity).TotalMinutes -ge $IdleMinutes) {
+        Write-AgentLog -Event 'idle-shutdown' -Detail "idle for $IdleMinutes minutes"
         & shutdown.exe /s /t 0 /f
         exit
     }
@@ -425,11 +442,18 @@ if ($Mailbox) {
         $text = $null
         if ($avail -ge $n -or ((++$polls % 60) -eq 0 -and [IO.File]::Exists($f))) { try { $text = [IO.File]::ReadAllText($f) } catch { } }
         if ($text) {
-            $json = Invoke-Request $text
-            $out = Join-Path $outBox ('resp-{0:D6}.json' -f $n)
-            [IO.File]::WriteAllText("$out.tmp", $json, (New-Object Text.UTF8Encoding($false)))
-            Move-Item -LiteralPath "$out.tmp" -Destination $out -Force
-            $n++; $missingSince = $null; $script:lastActivity = Get-Date
+            try {
+                $json = Invoke-Request $text
+                $out = Join-Path $outBox ('resp-{0:D6}.json' -f $n)
+                [IO.File]::WriteAllText("$out.tmp", $json, (New-Object Text.UTF8Encoding($false)))
+                Move-Item -LiteralPath "$out.tmp" -Destination $out -Force
+                $n++; $missingSince = $null; $script:lastActivity = Get-Date
+            } catch {
+                # A failed response write leaves the host waiting on this number; log it (survivor share)
+                # and retry after a beat instead of spinning or dying silently.
+                Write-AgentLog -Event 'mailbox-error' -Detail "$($_.Exception.Message)"
+                Start-Sleep -Milliseconds 200
+            }
         } else {
             # A host process may die after reserving a number but before publishing its request.
             # Wait beyond the share's negative-cache lifetime before skipping a durable gap.
@@ -457,5 +481,5 @@ while ($true) {
         $reader = New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)
         $writer = New-Object IO.StreamWriter($stream, (New-Object Text.UTF8Encoding($false))); $writer.AutoFlush = $true
         $writer.WriteLine((Invoke-Request $reader.ReadLine()))
-    } catch { } finally { $client.Close(); $script:lastActivity = Get-Date }
+    } catch { Write-AgentLog -Event 'conn-error' -Detail "$($_.Exception.Message)" } finally { $client.Close(); $script:lastActivity = Get-Date }
 }

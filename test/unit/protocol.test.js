@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { createFramer, PROTOCOL_VERSION, agentHash } from '../../src/protocol.js';
+import { createFramer, PROTOCOL_VERSION, MAX_FRAME_BYTES, agentHash } from '../../src/protocol.js';
+import { canonicalCode } from '../../src/errors.js';
 import { ROOT } from '../../src/core.js';
 import path from 'node:path';
 
@@ -46,6 +47,27 @@ test('out-of-order counters within replay window work once and old counters stay
   receiver.open(sender.seal({}, 'request', 4097), 'request');
   assert.throws(() => receiver.open(sender.seal({}, 'request', 1), 'request'), /replay/);
   assert.throws(() => receiver.open(sender.seal({}, 'request', 4097), 'request'), /replay/);
+});
+
+test('oversized untrusted frames are rejected before any decode (litebox untrusted-peer caps)', () => {
+  const receiver = frame();
+  // The pre-decode budget applies to the base64 representation (x4/3 of the decrypted cap).
+  const oversizeB64 = Math.ceil((MAX_FRAME_BYTES * 4) / 3) + 1;
+  const oversized = { version: PROTOCOL_VERSION, epoch, direction: 'request', counter: 1,
+    timestamp: Date.now(), iv: 'A'.repeat(24), ciphertext: 'A'.repeat(oversizeB64), mac: 'A'.repeat(44) };
+  assert.throws(() => receiver.open(oversized, 'request'), /byte cap/);
+  try { receiver.open(oversized, 'request'); } catch (e) { assert.equal(e.code, 'SBX_FRAME_TOO_LARGE'); }
+  assert.throws(() => receiver.open({ ...oversized, iv: 'A'.repeat(25), ciphertext: '' }, 'request'), /byte cap/);
+  assert.throws(() => receiver.open({ ...oversized, mac: 'A'.repeat(129), ciphertext: '' }, 'request'), /byte cap/);
+});
+
+test('canonicalCode maps failures to the stable wire set', () => {
+  assert.equal(canonicalCode({ guestRejected: true, code: 'WHATEVER' }), 'SBX_GUEST_REJECTED');
+  assert.equal(canonicalCode(Object.assign(new Error('x'), { code: 'SBX_ORPHAN' })), 'SBX_ORPHAN');
+  assert.equal(canonicalCode(Object.assign(new Error('x'), { code: 'ENOENT' })), 'ENOENT');
+  assert.equal(canonicalCode(new SyntaxError('bad json')), 'EPROTO');
+  assert.equal(canonicalCode(new Error('plain')), 'EUNKNOWN');
+  assert.equal(canonicalCode(Object.assign(new Error('x'), { code: 'not-a-code!' })), 'EUNKNOWN');
 });
 
 test('PS5.1 C# opens Node frames, rejects replay/tamper/epoch, and Node opens its response', () => {

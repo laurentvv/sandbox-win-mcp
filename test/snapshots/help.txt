@@ -1,0 +1,98 @@
+sbx <VERSION> - fresh, throwaway Windows machines for testing your apps (Windows Sandbox)
+
+Usage: sbx <command> [options]
+
+One shot
+  run <app.exe|folder|app.msix> [options] Boot a fresh sandbox, copy the app in, run it, screenshot it, check
+                                     for crashes, write a report, destroy the sandbox. Exit 0 = pass.
+      --exe <name>                   Which exe, when <folder> has several
+      --cert <file.cer>              Trust a dev-signing certificate inside this guest only
+      --deps <folder>                MSIX/Appx dependency packages (default: adjacent deps folder)
+      --app-id <id>                  Application Id for packages with multiple applications
+      --args "<args>"                Arguments for the app
+      --console                      Console app: run to completion and capture output
+      --provision <auto|list>         OPT IN: install verified runtimes; report is NOT a clean-machine pass
+      --record                       Record desktop evidence (HTML flipbook, MP4 if host ffmpeg is available)
+      --wait <sec>                   Let a GUI app settle before observing (default 5)
+      --test <script.ps1>            Run a test script inside afterwards ($env:SBX_APP_PID, SBX_APP_DIR, SBX_OUT)
+      --collect <sandbox path>       Copy a file/folder back out afterwards (repeatable)
+      --keep                         Leave the sandbox running afterwards
+      --open                         Open the report when done
+
+  install-test <setup.msi|.exe|.ps1|.cmd> [options]
+                                     Snapshot a fresh sandbox, install, snapshot, uninstall, snapshot. Reports
+                                     what the installer added (files, registry, services, autoruns, tasks)
+                                     and what its uninstaller left behind. Exit 0 = pass.
+      --args "<args>"                Installer arguments, e.g. /S or /VERYSILENT (.msi already gets /qn)
+      --uninstall auto|none|"<cmd>"  auto (default): use what the installer registered in Add/Remove Programs
+      --uninstall-args "<args>"      Added to the registered UninstallString in auto mode, e.g. /S
+      --test <script.ps1>            Run after install ($env:SBX_INSTALL_DIR, SBX_PROGRAM, SBX_OUT)
+      --timeout <sec>                Per installer/uninstaller (default 600); a hung one gets screenshotted
+      --fail-on-leftovers            Fail if the uninstall leaves anything behind
+      --exclude <path>               Ignore a noisy file or registry path (repeatable)
+      --keep, --open                 As for run
+
+  detonate <file> [options]          Run a file you don't trust and watch what it does: every process it starts
+                                     (with command lines), names it looks up, connections it tries, files,
+                                     registry, autoruns, services and scheduled tasks it changes, screenshots.
+                                     Network is off unless you say otherwise. Exit 0 = observed (not "safe").
+      --args "<args>"                Arguments for the file
+      --network off|firewall|on      off (default): no adapter. firewall: see the addresses it tries (blocked).
+      --duration <sec>               Watch for at most this long (default 60)
+      --full                         Watch the whole time, even after everything it started has exited
+      --every <sec>                  Screenshot interval (default 15)
+      --exclude <path>, --keep, --open
+
+Step by step
+  start [--network on|firewall|off] [--offline] [--memory <MB>] [--no-gpu] [--minimized]
+  status
+  desktop-release                    Release this workflow's desktop turn (SANDBOX_MCP_WORKFLOW)
+  record start [--fps <1-5>] [--duration <1-300>] [--max-frames <1-600>]
+  record stop                        Publish self-contained HTML and optional MP4; raw frames are retained
+  push <host path> [sandbox path]    Copy a file/folder in (default C:\apps\<name>)
+  deploy <hostDir> [guestDir] [--launch <exe>] [--args "<args>"] [--restart]
+                                     Verified incremental copy into a warm sandbox; restart stops apps under guestDir
+  pull <sandbox path> [name]         Copy a file/folder out to the run's out\files folder
+  exec [--cmd] [--cwd <dir>] [--timeout <sec>] <command...>
+                                     Run a command; prints its output and exits with its exit code
+  launch <exe|PackageFamilyName!AppId> [--args "<args>"] [--cwd <dir>] [--wait <sec>]
+                                     Start a GUI app without waiting for it
+  proc <pid>                         Is it still running? exit code? window title?
+  windows                            List windows on the sandbox desktop
+  shot [--window <title>] [--pid <pid>] [--name <label>]
+                                     Screenshot the desktop or one window; prints the PNG path
+  click <x> <y> [--right] [--double] [--coordinates screenshot --capture-id <id>]
+                                     Click at screen pixels (default), or pixels in a specific preview
+  drag <x1> <y1> <x2> <y2> [--duration <ms>]
+                                     Mouse-down, animated move, mouse-up (grid selections, sliders)
+  scroll <x> <y> [notches] [--horizontal]
+                                     Mouse wheel at a point; positive = up (default 3 notches)
+  kill <name> | --pid <n>            Terminate guest processes
+  reboot [--timeout <sec>]           Reboot the guest IN PLACE (state persists; agent re-injected)
+  type <text> [--keys] [--window <title>] [--pid <pid>]
+                                     Type text (--keys: SendKeys syntax like {ENTER} or ^s)
+  ui [tree] [--pid <pid>|--window <title>] [--depth <n>] [--max <n>]
+                                     Show the UI Automation tree: every control, its name, #id and actions
+  ui <action> [--name <text>] [--id <automationId>] [--type <Button|Edit|...>] [--index <n>] [--value <text>]
+                                     Act on a control: click, doubleclick, rightclick, set (--value), toggle,
+                                     select, expand, collapse, focus, read
+  ui wait [--name ...] [--id ...] [--type ...] [--timeout <sec>]
+                                     Wait for a control to appear (exit 1 on timeout)
+  errors [--since <iso time>]        Application event log errors (crashes, unhandled exceptions)
+  snapshot <name> [--exclude <path>]...
+                                     Record files, registry, services, autoruns and programs (~15s)
+  diff <from> <to> [--max <n>]       What changed between two snapshots
+  stop [--force]                     Destroy the sandbox (--force: also one not started by sbx)
+
+Other
+  deps <app path>                     Diagnose dependencies without booting or installing anything
+  provision <app path> --provision <auto|list>
+                                     Install dependencies into an already-started sandbox (host downloads)
+  doctor                             Check this PC can run Windows Sandbox, and say how to fix it if not
+  mcp                                Run the MCP server on stdio
+  help | version
+  --json                             Machine-readable output for any command
+
+Network modes: on = normal internet; firewall = guest firewall blocks outbound (admin code could undo it);
+off = no network adapter at all, the strongest isolation (--offline is the same).
+Data: <HOME>

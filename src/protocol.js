@@ -5,6 +5,12 @@ import path from 'node:path';
 export const PROTOCOL_VERSION = 2;
 export const STALE_BOOT = 'The sandbox was restarted/replaced; start a new one.';
 const MAX_AGE_MS = 300_000;
+// The guest is an untrusted peer (litebox nine_p client treats its server the same way): every
+// decoded size is capped BEFORE allocation so a compromised agent cannot OOM the host with a
+// huge frame. Frames are small JSON results; file payloads travel through shares, not frames.
+export const MAX_FRAME_BYTES = 6 * 1024 * 1024;
+const MAX_CIPHERTEXT_B64 = Math.ceil((MAX_FRAME_BYTES * 4) / 3);
+const FRAME_TOO_LARGE = (what) => Object.assign(new Error(`Sandbox frame exceeds ${MAX_FRAME_BYTES}-byte cap (${what}); kept for inspection.`), { code: 'SBX_FRAME_TOO_LARGE' });
 
 export function agentHash(dir) {
   const entries = fs.readdirSync(dir).filter((name) => !['token.txt', 'identity.json'].includes(name)).sort();
@@ -37,6 +43,9 @@ export function createFramer(keyHex, epoch, { now = Date.now } = {}) {
           !Number.isSafeInteger(frame.timestamp) || typeof frame.iv !== 'string' || typeof frame.ciphertext !== 'string' || typeof frame.mac !== 'string') {
         throw new Error('Invalid authenticated sandbox frame');
       }
+      // Reject oversized fields before any base64 decode or HMAC over the canonical string.
+      if (frame.iv.length > 24 || frame.mac.length > 128) throw FRAME_TOO_LARGE('iv/mac');
+      if (frame.ciphertext.length > MAX_CIPHERTEXT_B64) throw FRAME_TOO_LARGE('ciphertext');
       const supplied = Buffer.from(frame.mac, 'base64');
       const mac = createHmac('sha256', keys[direction].authentication).update(canonical(frame)).digest();
       if (supplied.length !== mac.length || !timingSafeEqual(mac, supplied)) throw new Error('Sandbox frame authentication failed');
