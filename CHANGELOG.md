@@ -4,6 +4,24 @@ All notable changes to this fork. Evidence pointers resolve under `docs/evidence
 Upstream baseline: [shanselman/sandbox-mcp](https://github.com/shanselman/sandbox-mcp) v1.2.0
 (`b5ea2b2`), imported verbatim in commit `8719b3a` (0-line diff against the tag).
 
+## Unreleased
+
+### Added
+- Untrusted-frame caps (litebox pattern): guest responses are size-checked before allocation
+  (mailbox file stat, TCP stream budget, framer ciphertext/iv/mac pre-decode); violations throw
+  `SBX_FRAME_TOO_LARGE` and keep the offending mailbox file for inspection. Unit-proven.
+- Canonical error-code surface (`src/errors.js`, litebox errno pattern): audit.jsonl failures now
+  carry a `code` field and MCP tool errors read `Error [CODE]: …` — one table (`E*`, `SBX_*`,
+  `SBX_GUEST_REJECTED`, `EPROTO`, `EUNKNOWN`) decides every code on the wire. Unit-proven.
+- Guest-agent crash log on the survivor share (litebox crash_log pattern): bounded one-line JSON
+  events (`start`, `op-error`, `mailbox-error`, `conn-error`, `idle-shutdown`) appended to the
+  host-owned `out/agent-log.jsonl`, surviving guest death; agent timeouts point at the file.
+  Unit-proven (JSONL shape, Keep-line cap, never-throw).
+- Anti-regression ratchet tests (litebox dev_tests pattern): pinned counts for dynamic code eval,
+  `console.log` in the stdio server, blocking sync exec (known offender documented), TODO/FIXME.
+- Golden snapshot of `sbx help` with volatile-output normalization (version, HOME); regenerate
+  with `UPDATE_SNAPSHOTS=1` (litebox insta-snapshot pattern).
+
 ## 2.0.0-alpha.3
 
 ### Added
