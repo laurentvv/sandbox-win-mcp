@@ -27,7 +27,7 @@ test('sbx help golden snapshot', () => {
     return;
   }
   let expected = null;
-  try { expected = fs.readFileSync(SNAP, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+  try { expected = fs.readFileSync(SNAP, 'utf8').replace(/\r\n/g, '\n'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (expected === null) assert.fail(`missing snapshot ${SNAP} — run UPDATE_SNAPSHOTS=1 node --test test/unit/cli-help.test.js`);
   if (actual !== expected) {
     const a = actual.split('\n'); const e = expected.split('\n');

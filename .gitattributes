@@ -45,3 +45,6 @@
 *.ttf -text
 *.otf -text
 # END:agents-kit-base
+
+# Golden snapshots must stay byte-stable whatever the checkout config
+/test/snapshots/*.txt text eol=lf
